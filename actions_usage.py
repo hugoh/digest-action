@@ -1,4 +1,4 @@
-"""GitHub Actions usage for the current calendar month: the top repos, the top
+"""GitHub Actions usage for a calendar month: the top repos, the top
 private workflows, and how much of the account's included budget is spent.
 
 Standard runners are free on public repos, so only private repos draw from the
@@ -12,6 +12,7 @@ workflow minutes are rebuilt from run and job timings.
 from __future__ import annotations
 
 import asyncio
+import calendar
 import math
 import sys
 from collections import Counter
@@ -21,6 +22,7 @@ from datetime import datetime
 
 from asyncgh import GhError, GhRateLimitError, api_json, fetch_repos
 from repokit import DEFAULT_JOBS
+from rich.progress import Progress, TaskID
 
 
 @dataclass
@@ -96,7 +98,13 @@ def _billed_minutes(job: dict) -> int:
 
 
 async def _workflow_rows(
-    owner: str, repo: str, month_start: str, sem: asyncio.Semaphore
+    owner: str,
+    repo: str,
+    period: str,
+    sem: asyncio.Semaphore,
+    progress: Progress,
+    listing: TaskID,
+    reading: TaskID,
 ) -> list[UsageRow]:
     base = f"/repos/{owner}/{repo}/actions/runs"
     try:
@@ -104,24 +112,29 @@ async def _workflow_rows(
             # shortcut: GitHub caps a filtered run listing at 1000 results, so a
             # repo with more runs this month is undercounted. Split the
             # `created` range by week if that happens.
-            runs = await _list_all(
-                base, "workflow_runs", {"created": f">={month_start}"}
-            )
+            runs = await _list_all(base, "workflow_runs", {"created": period})
     except GhError as exc:
         if exc.status_code == 404:  # deleted since it was billed
+            progress.advance(listing)
             return []
         raise
 
+    runs = [run for run in runs if run["conclusion"] != "skipped"]
+    # the total grows as each repo's listing comes in
+    task = next(t for t in progress.tasks if t.id == reading)
+    progress.update(reading, total=(task.total or 0) + len(runs))
+    progress.advance(listing)
+
     async def jobs_of(run: dict) -> list[dict]:
         async with sem:
-            return await _list_all(
+            found = await _list_all(
                 f"{base}/{run['id']}/jobs", "jobs", {"filter": "all"}
             )
+        progress.advance(reading)
+        return found
 
     minutes: Counter[str] = Counter()
-    for jobs in await asyncio.gather(
-        *(jobs_of(run) for run in runs if run["conclusion"] != "skipped")
-    ):
+    for jobs in await asyncio.gather(*(jobs_of(run) for run in runs)):
         for job in jobs:
             minutes[job["workflow_name"]] += _billed_minutes(job)
     return [
@@ -138,13 +151,17 @@ async def fetch_actions_usage(
     budget: float,
     jobs: int = DEFAULT_JOBS,
     log: Callable[[str], None] | None = None,
+    workflow_repos: set[str] | None = None,
+    progress: Progress | None = None,
 ) -> ActionsUsage | None:
-    """Usage from the start of `until`'s month, or None if the token can't read
+    """Usage for `until`'s month, or None if the token can't read
     billing (a classic PAT with the `user` scope is needed). The workflow
     breakdown costs an API call per run; `top_workflows=0` skips it, and it is
     dropped on its own if runs can't be read.
     """
     log = log or (lambda message: print(message, file=sys.stderr))
+    progress = progress or Progress(disable=True)
+    billing = progress.add_task("Reading billing", total=1)
     try:
         body = await api_json(
             "GET",
@@ -162,14 +179,26 @@ async def fetch_actions_usage(
     # A repo missing from the listing was deleted or renamed; assume it was
     # private so the budget is never understated.
     private = [r for r in rows if visibility.get(r.repo, True)]
+    progress.advance(billing)
 
     workflows = None
     if top_workflows:
         sem = asyncio.Semaphore(jobs)
-        month_start = until.strftime("%Y-%m-01")
+        last_day = calendar.monthrange(until.year, until.month)[1]
+        period = f"{until:%Y-%m}-01..{until:%Y-%m}-{last_day}"
+        names = [
+            r.repo
+            for r in private
+            if workflow_repos is None or r.repo in workflow_repos
+        ]
+        listing = progress.add_task("Listing workflow runs", total=len(names))
+        reading = progress.add_task("Reading run jobs", total=0)
         try:
             per_repo = await asyncio.gather(
-                *(_workflow_rows(owner, r.repo, month_start, sem) for r in private)
+                *(
+                    _workflow_rows(owner, name, period, sem, progress, listing, reading)
+                    for name in names
+                )
             )
             workflows = _top(
                 [row for repo_rows in per_repo for row in repo_rows], top_workflows

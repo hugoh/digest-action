@@ -876,14 +876,16 @@ async def _main_async(args: argparse.Namespace) -> int:
         since_release=since_release,
     )
     alerts = await fetch_security_alerts(owner, repos)
-    actions = await fetch_actions_usage(
-        owner,
-        until,
-        top_repos=args.actions_top,
-        top_workflows=args.actions_workflows,
-        budget=args.actions_budget,
-        log=_log,
-    )
+    with _progress() as progress:
+        actions = await fetch_actions_usage(
+            owner,
+            until,
+            top_repos=args.actions_top,
+            top_workflows=args.actions_workflows,
+            budget=args.actions_budget,
+            log=_log,
+            progress=progress,
+        )
     _log(
         f"Fetched {len(prs)} PRs, {len(issues)} issues, {len(releases)} releases, "
         f"{len(alerts or [])} alerts; rendering"

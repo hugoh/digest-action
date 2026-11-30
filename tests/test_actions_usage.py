@@ -4,6 +4,7 @@ import httpx
 import pytest
 import respx
 from asyncgh import API_BASE, GhError
+from rich.progress import Progress
 
 from actions_usage import ActionsUsage, UsageRow, fetch_actions_usage
 from digest import build_parser, render_html
@@ -239,3 +240,59 @@ def test_parser_actions_defaults():
         10,
         12.0,
     )
+
+
+async def test_workflow_runs_are_bounded_to_the_month_and_repos(
+    httpx2_mock: respx.Router,
+):
+    _mock_account(
+        httpx2_mock,
+        [_item("priv", 10, 0.06), _item("other", 10, 0.06)],
+        priv=True,
+        other=True,
+    )
+    _mock_runs(httpx2_mock, "priv", [_job("CI", "10:00:00", "10:00:10")])
+
+    usage = await fetch_actions_usage(
+        "hugoh",
+        UNTIL,
+        top_repos=5,
+        top_workflows=5,
+        budget=12.0,
+        workflow_repos={"priv"},
+    )
+
+    assert usage is not None
+    assert [w.repo for w in usage.top_workflows or []] == ["priv"]
+    runs = [
+        c.request.url for c in httpx2_mock.calls if c.request.url.path.endswith("/runs")
+    ]
+    assert [u.params["created"] for u in runs] == ["2026-07-01..2026-07-31"]
+
+
+async def test_reports_progress_for_billing_repos_and_runs(
+    httpx2_mock: respx.Router,
+):
+    _mock_account(httpx2_mock, [_item("priv", 10, 0.06)], priv=True)
+    _mock_runs(
+        httpx2_mock,
+        "priv",
+        [_job("CI", "10:00:00", "10:00:10")],
+        [_job("CI", "10:00:00", "10:00:10")],
+    )
+    progress = Progress(disable=True)
+
+    await fetch_actions_usage(
+        "hugoh",
+        UNTIL,
+        top_repos=5,
+        top_workflows=5,
+        budget=12.0,
+        progress=progress,
+    )
+
+    assert [(t.description, t.completed, t.total) for t in progress.tasks] == [
+        ("Reading billing", 1, 1),
+        ("Listing workflow runs", 1, 1),
+        ("Reading run jobs", 2, 2),
+    ]

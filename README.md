@@ -83,6 +83,23 @@ API accepts no fine-grained PATs, and organizations aren't supported);
 otherwise the section is dropped with a warning. Workflow minutes are
 estimated from job timings and may differ slightly from the billed repo totals.
 
+## Terminal reports
+
+The same figures, for any month, without building the digest:
+
+```sh
+uv run report.py actions summary
+uv run report.py actions repos --private --top 10
+uv run report.py actions workflows --repo my-repo --month 2026-10
+uv run report.py actions budget --last-month
+```
+
+They report on the account you're authenticated as unless `--owner` or
+`GH_OWNER` says otherwise. Run `uv run report.py actions --help` for all
+options. Past months classify
+repos as private or public by their visibility today, and the workflow list
+only covers runs GitHub still retains.
+
 ## Outputs
 
 <!-- AUTO-DOC-OUTPUT:START - Do not remove or modify this section -->
