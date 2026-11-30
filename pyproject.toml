@@ -8,6 +8,7 @@ dependencies = [
   "jinja2>=3.1.6",
   "rich>=13",
   "stamina>=26.1.0",
+  "typer>=0.29.3",
 ]
 
 [dependency-groups]
