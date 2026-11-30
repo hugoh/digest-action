@@ -38,6 +38,20 @@ inputs:
       with no recent gain.
     required: false
     default: "10"
+  actions-top:
+    description: How many repos to list by Actions minutes this month
+    required: false
+    default: "5"
+  actions-workflows:
+    description: >-
+      How many private-repo workflows to list by Actions minutes this month.
+      Costs an API call per workflow run; 0 skips the list.
+    required: false
+    default: "10"
+  actions-budget:
+    description: Included monthly Actions budget in USD (12 on GitHub Free, 18 on Pro)
+    required: false
+    default: "12"
   out:
     description: >-
       Path (relative to the runner's workspace) to also write the rendered
@@ -117,6 +131,9 @@ runs:
         RELEASE_DAYS: ${{ inputs.release-days }}
         STAR_DAYS: ${{ inputs.star-days }}
         STAR_TOP: ${{ inputs.star-top }}
+        ACTIONS_TOP: ${{ inputs.actions-top }}
+        ACTIONS_WORKFLOWS: ${{ inputs.actions-workflows }}
+        ACTIONS_BUDGET: ${{ inputs.actions-budget }}
         OUT: ${{ inputs.out }}
         SEND_EMAIL: ${{ inputs.send-email }}
         SMTP_HOST: ${{ inputs.smtp-host }}
@@ -133,6 +150,9 @@ runs:
           --release-days "$RELEASE_DAYS"
           --star-days "$STAR_DAYS"
           --star-top "$STAR_TOP"
+          --actions-top "$ACTIONS_TOP"
+          --actions-workflows "$ACTIONS_WORKFLOWS"
+          --actions-budget "$ACTIONS_BUDGET"
         )
         [ -n "$ONLY" ] && IFS=',' read -ra only_repos <<<"$ONLY" && args+=("${only_repos[@]}")
         [ -n "$SKIP" ] && args+=(--skip "$SKIP")

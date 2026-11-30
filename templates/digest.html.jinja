@@ -149,10 +149,45 @@ Releases: published in the last {{ (until - since_release).days }} days (since {
 </table>
 {% endif %}
 {% endmacro %}
+{% macro usage_table(title, rows, show_workflow) %}
+<h3>{{ title }}</h3>
+{% if not rows %}
+<p class="empty">No Actions minutes used.</p>
+{% else %}
+<table>
+<tr>
+  <th>Repo</th>{% if show_workflow %}<th>Workflow</th>{% endif %}<th>Minutes</th>
+  {% if not show_workflow %}<th>List price</th>{% endif %}
+</tr>
+{% for row in rows %}
+<tr>
+  <td>{{ row.repo }}</td>
+  {% if show_workflow %}<td>{{ row.workflow }}</td>{% endif %}
+  <td>{{ row.minutes }}</td>
+  {% if not show_workflow %}<td>${{ "%.2f"|format(row.cost) }}</td>{% endif %}
+</tr>
+{% endfor %}
+</table>
+{% endif %}
+{% endmacro %}
+{% macro actions_section(actions, until) %}
+<h2>Actions usage ({{ until.strftime("%Y-%m") }} to date)</h2>
+<p class="{{ "severity-critical" if actions.budget_percent >= 90 else "severity-moderate" if actions.budget_percent >= 75 else "meta" }}">
+Included budget: ${{ "%.2f"|format(actions.budget_used) }} of ${{ "%.2f"|format(actions.budget) }} used ({{ "%.0f"|format(actions.budget_percent) }}%), {{ actions.private_minutes }} private-repo minutes
+</p>
+{{ usage_table("Top repos", actions.top_repos, false) }}
+{{ usage_table("Top private repos", actions.top_private, false) }}
+{% if actions.top_workflows is not none %}
+{{ usage_table("Top private-repo workflows", actions.top_workflows, true) }}
+{% endif %}
+{% endmacro %}
 {{ section("Open", since_open, until, open_prs, false, true) }}
 {{ issues_section("Open issues", since_open, until, open_issues, false) }}
 {% if alerts is not none %}
 {{ alerts_section(alerts) }}
+{% endif %}
+{% if actions is not none %}
+{{ actions_section(actions, until) }}
 {% endif %}
 {{ releases_section(since_release, until, releases) }}
 {{ stars_section(star_rows, star_days, owner) }}

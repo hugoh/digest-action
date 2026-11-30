@@ -1,12 +1,12 @@
 # digest-action
 
 Builds — and optionally emails — an HTML digest of a GitHub account's repo
-activity: still-open PRs and issues, releases, recently closed PRs and
-issues, and a stars section (per-repo totals plus stars gained in the last
-N days), fetched via GraphQL in batches of 10 repos per query. Uses
-[`repokit`](https://pypi.org/project/hugoh-repokit/) for repo listing/CLI
-plumbing and [`asyncgh`](https://pypi.org/project/asyncgh/) for the GitHub
-transport — both PyPI packages maintained in
+activity: still-open PRs and issues, this month's Actions usage, releases,
+recently closed PRs and issues, and a stars section (per-repo totals plus
+stars gained in the last N days), fetched via GraphQL in batches of 10 repos
+per query. Uses [`repokit`](https://pypi.org/project/hugoh-repokit/) for repo
+listing/CLI plumbing and [`asyncgh`](https://pypi.org/project/asyncgh/) for
+the GitHub transport — both PyPI packages maintained in
 [`hugoh/gh-workflows`](https://github.com/hugoh/gh-workflows).
 
 Self-contained: installs its own pinned `uv` ([`astral-sh/setup-uv`](https://github.com/astral-sh/setup-uv)).
@@ -17,6 +17,9 @@ Self-contained: installs its own pinned `uv` ([`astral-sh/setup-uv`](https://git
 
 |       INPUT       | REQUIRED |              DEFAULT               |                                                                                                                                         DESCRIPTION                                                                                                                                         |
 |-------------------|----------|------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+|  actions-budget   |  false   |               `"12"`               |                                                                                                            Included monthly Actions budget in USD (12 on GitHub Free, 18 on Pro)                                                                                                            |
+|    actions-top    |  false   |               `"5"`                |                                                                                                                    How many repos to list by Actions minutes this month                                                                                                                     |
+| actions-workflows |  false   |               `"10"`               |                                                                                How many private-repo workflows to list by Actions minutes this month. Costs an API call per workflow run; 0 skips the list.                                                                                 |
 |    closed-days    |  false   |               `"7"`                |                                                                                                                    How many days back to look for closed PRs and issues                                                                                                                     |
 | digest-from-email |  false   |                                    |                                                                                                                  Envelope From address. Required when send-email is true.                                                                                                                   |
 |  digest-to-email  |  false   |                                    |                                                                                                                    Recipient address. Required when send-email is true.                                                                                                                     |
@@ -54,7 +57,7 @@ account's repos — `GITHUB_TOKEN` can't, so a PAT is required.
 
 **Classic PAT** — scope `repo` (or `public_repo` if `owner` has no private
 repos you want included). This is the simplest choice and supports every
-part of the digest.
+part of the digest; add `user` for Actions usage.
 
 **Fine-grained PAT** — Resource owner `owner`, Repository access **All
 repositories**, read-only on **Metadata**, **Contents**, **Issues**, and
@@ -66,6 +69,19 @@ classic PAT if you want the star section.
 Dependabot alerts need `security_events` on a classic PAT, or read-only
 **Dependabot alerts** on a fine-grained one. Without it the Security alerts
 section is dropped automatically (a warning is logged).
+
+## Actions usage
+
+Covers the current calendar month (UTC) for the whole account, ignoring `only`
+and `skip`: the top repos by minutes, the top private repos, the top
+private-repo workflows, and spend against the included budget. Only private
+repos count against that budget, which GitHub sets in dollars; set
+`actions-budget` to match your plan.
+
+It needs a classic PAT with the `user` scope for a user account (the billing
+API accepts no fine-grained PATs, and organizations aren't supported);
+otherwise the section is dropped with a warning. Workflow minutes are
+estimated from job timings and may differ slightly from the billed repo totals.
 
 ## Outputs
 

@@ -2,11 +2,13 @@
 and issues opened in the last N days, releases published in the last R days,
 PRs and issues closed in the last M days, and a stars section (per-repo
 totals plus stars gained in each --star-days window) -- in separate
-sections, plus every open Dependabot alert, and emails it via an SMTP relay. Renovate's "Dependency Dashboard"
+sections, plus every open Dependabot alert and this month's Actions usage
+(account-wide, regardless of repo scoping), and emails it via an SMTP relay. Renovate's "Dependency Dashboard"
 issues are filtered out as noise.
 
 Usage: digest.py [repo ...] [--skip name1,name2] [--open-days 365]
     [--release-days 7] [--closed-days 7] [--star-days 7,30] [--star-top 10]
+    [--actions-top 5] [--actions-workflows 10] [--actions-budget 12]
     [--out FILE] [--no-send]
 
 Trailing repo names scope the digest to those repos (default: every
@@ -36,6 +38,7 @@ from rich.console import Console
 from rich.progress import Progress
 from stamina.instrumentation import RetryDetails, set_on_retry_hooks
 
+from actions_usage import ActionsUsage, fetch_actions_usage
 from mailer import send_email_from_env
 
 _BATCH_SIZE = 10
@@ -701,6 +704,7 @@ def render_html(
     star_top: int = 10,
     owner: str = "",
     alerts: list[dict] | None = None,
+    actions: ActionsUsage | None = None,
 ) -> str:
     star_days = sorted(star_days or [])
     star_cutoffs = [until - timedelta(days=d) for d in star_days]
@@ -759,6 +763,7 @@ def render_html(
     )
     return _digest_template.render(
         alerts=sorted_alerts,
+        actions=actions,
         open_prs=open_prs,
         releases=recent_releases,
         closed_prs=closed_prs,
@@ -821,6 +826,24 @@ def build_parser() -> argparse.ArgumentParser:
         default=10,
         help="always show this many most-starred repos, even with no recent gain (default 10)",
     )
+    parser.add_argument(
+        "--actions-top",
+        type=int,
+        default=5,
+        help="how many repos to list by Actions minutes this month (default 5)",
+    )
+    parser.add_argument(
+        "--actions-workflows",
+        type=int,
+        default=10,
+        help="how many private-repo workflows to list by minutes; 0 skips them (default 10)",
+    )
+    parser.add_argument(
+        "--actions-budget",
+        type=float,
+        default=12.0,
+        help="included monthly Actions budget in USD (default 12, GitHub Free; Pro is 18)",
+    )
     parser.add_argument("--out", help="write the rendered HTML to this file")
     parser.add_argument(
         "--no-send", action="store_true", help="skip sending the email (for dry runs)"
@@ -853,6 +876,14 @@ async def _main_async(args: argparse.Namespace) -> int:
         since_release=since_release,
     )
     alerts = await fetch_security_alerts(owner, repos)
+    actions = await fetch_actions_usage(
+        owner,
+        until,
+        top_repos=args.actions_top,
+        top_workflows=args.actions_workflows,
+        budget=args.actions_budget,
+        log=_log,
+    )
     _log(
         f"Fetched {len(prs)} PRs, {len(issues)} issues, {len(releases)} releases, "
         f"{len(alerts or [])} alerts; rendering"
@@ -870,6 +901,7 @@ async def _main_async(args: argparse.Namespace) -> int:
         star_top=args.star_top,
         owner=owner,
         alerts=alerts,
+        actions=actions,
     )
 
     if args.out:
