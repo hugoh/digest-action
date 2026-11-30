@@ -95,8 +95,10 @@ _SUITES_QUERY = """query($ids: [ID!]!) {
 _STEPS_QUERY = """query($ids: [ID!]!) {
   nodes(ids: $ids) { ... on CheckRun { id steps(first: 1) { totalCount } } }
 }"""
-_GRAPHQL_BATCH = 100
-_GRAPHQL_CONCURRENCY = 4
+# (batch size, concurrent queries). Step lookups for 100 jobs at once, four at a
+# time, drew 502s and then GitHub's secondary rate limit.
+_SUITES_PACE = (100, 4)
+_STEPS_PACE = (25, 1)
 
 
 async def _run_suites(
@@ -127,11 +129,13 @@ async def _run_suites(
 async def _query_nodes(
     query: str,
     ids: list[str],
+    pace: tuple[int, int],
     progress: Progress,
     task: TaskID,
 ) -> list[dict]:
     """The node for each id, in order, a batch of ids per query."""
-    sem = asyncio.Semaphore(_GRAPHQL_CONCURRENCY)
+    size, concurrency = pace
+    sem = asyncio.Semaphore(concurrency)
 
     async def batch(chunk: list[str]) -> list[dict]:
         async with sem:
@@ -140,10 +144,7 @@ async def _query_nodes(
         return data["nodes"]
 
     batches = await asyncio.gather(
-        *(
-            batch(ids[i : i + _GRAPHQL_BATCH])
-            for i in range(0, len(ids), _GRAPHQL_BATCH)
-        )
+        *(batch(ids[i : i + size]) for i in range(0, len(ids), size))
     )
     return [node for nodes in batches for node in nodes]
 
@@ -182,7 +183,7 @@ async def _workflow_rows(
     ]
     reading = progress.add_task("Reading run jobs", total=len(runs))
     suites = await _query_nodes(
-        _SUITES_QUERY, [suite for _, suite in runs], progress, reading
+        _SUITES_QUERY, [suite for _, suite in runs], _SUITES_PACE, progress, reading
     )
 
     # shortcut: only a run's first 100 jobs are read; page the suite's
@@ -202,7 +203,9 @@ async def _workflow_rows(
     checking = progress.add_task("Checking unsuccessful jobs", total=len(doubtful))
     never_ran = {
         node["id"]
-        for node in await _query_nodes(_STEPS_QUERY, doubtful, progress, checking)
+        for node in await _query_nodes(
+            _STEPS_QUERY, doubtful, _STEPS_PACE, progress, checking
+        )
         if not node["steps"]["totalCount"]
     }
 

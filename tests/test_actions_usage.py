@@ -1,3 +1,4 @@
+import asyncio
 import json
 from datetime import UTC, datetime
 
@@ -75,6 +76,7 @@ def _mock_runs(mock: respx.Router, repo, *runs, truncated=False):
     mock.get(url__startswith=f"{API_BASE}/repos/hugoh/{repo}/actions/runs?").respond(
         json={"total_count": len(listing), "workflow_runs": listing}
     )
+    return answer
 
 
 def _graphql_ids(mock: respx.Router, kind: str) -> list[list[str]]:
@@ -358,3 +360,29 @@ async def test_warns_when_a_run_has_more_jobs_than_were_read(
     await _fetch(top_workflows=5)
 
     assert "undercounted" in capsys.readouterr().err
+
+
+async def test_checks_steps_in_small_batches_one_at_a_time(
+    httpx2_mock: respx.Router,
+):
+    _mock_account(httpx2_mock, [_item("priv", 10, 0.06)], priv=True)
+    failed = ("CI", [_job("10:00:00", "10:00:10", conclusion="FAILURE")])
+    answer = _mock_runs(httpx2_mock, "priv", *[failed] * 60)
+    in_flight, peak = 0, 0
+
+    async def tracked(request):
+        nonlocal in_flight, peak
+        if b"on CheckRun " not in request.content:
+            return answer(request)
+        in_flight += 1
+        peak = max(peak, in_flight)
+        await asyncio.sleep(0.01)
+        in_flight -= 1
+        return answer(request)
+
+    httpx2_mock.post(f"{API_BASE}/graphql").mock(side_effect=tracked)
+
+    await _fetch(top_workflows=5)
+
+    assert [len(ids) for ids in _graphql_ids(httpx2_mock, "CheckRun")] == [25, 25, 10]
+    assert peak == 1
