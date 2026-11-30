@@ -102,7 +102,7 @@ def _fetch(
     async def entrypoint(_: None) -> int:
         login = owner or (await api_json("GET", "/user"))["login"]
         if top_workflows and not _console.is_terminal:
-            _log("Reading workflow runs; this can take a few minutes...")
+            _log("Reading workflow runs; this can take a minute or two...")
         with _progress() as progress:
             result.append(
                 await fetch_actions_usage(

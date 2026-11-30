@@ -45,7 +45,7 @@ inputs:
   actions-workflows:
     description: >-
       How many private-repo workflows to list by Actions minutes this month.
-      Costs an API call per workflow run; 0 skips the list.
+      0 skips the list.
     required: false
     default: "10"
   actions-budget:

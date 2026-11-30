@@ -20,7 +20,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
-from asyncgh import GhError, GhRateLimitError, api_json, fetch_repos
+from asyncgh import GhError, GhRateLimitError, api_json, fetch_repos, graphql
 from repokit import DEFAULT_JOBS
 from rich.progress import Progress, TaskID
 
@@ -81,64 +81,139 @@ async def _list_all(path: str, key: str, params: dict) -> list[dict]:
         page += 1
 
 
+_SUITES_QUERY = """query($ids: [ID!]!) {
+  nodes(ids: $ids) { ... on CheckSuite {
+    workflowRun { workflow { name } }
+    checkRuns(first: 100, filterBy: {checkType: ALL}) {
+      pageInfo { hasNextPage }
+      nodes { id startedAt completedAt conclusion }
+    }
+  } }
+}"""
+# Asked separately: nested under every check run, `steps` makes the query above
+# cost about a point per run instead of one per batch.
+_STEPS_QUERY = """query($ids: [ID!]!) {
+  nodes(ids: $ids) { ... on CheckRun { id steps(first: 1) { totalCount } } }
+}"""
+_GRAPHQL_BATCH = 100
+_GRAPHQL_CONCURRENCY = 4
+
+
+async def _run_suites(
+    owner: str, repo: str, period: str, sem: asyncio.Semaphore
+) -> list[tuple[str, str]]:
+    """(repo, check suite id) for each of the repo's runs in `period`."""
+    try:
+        async with sem:
+            # shortcut: GitHub caps a filtered run listing at 1000 results, so a
+            # repo with more runs this month is undercounted. Split the
+            # `created` range by week if that happens.
+            runs = await _list_all(
+                f"/repos/{owner}/{repo}/actions/runs",
+                "workflow_runs",
+                {"created": period},
+            )
+    except GhError as exc:
+        if exc.status_code == 404:  # deleted since it was billed
+            return []
+        raise
+    return [
+        (repo, run["check_suite_node_id"])
+        for run in runs
+        if run["conclusion"] != "skipped"
+    ]
+
+
+async def _query_nodes(
+    query: str,
+    ids: list[str],
+    progress: Progress,
+    task: TaskID,
+) -> list[dict]:
+    """The node for each id, in order, a batch of ids per query."""
+    sem = asyncio.Semaphore(_GRAPHQL_CONCURRENCY)
+
+    async def batch(chunk: list[str]) -> list[dict]:
+        async with sem:
+            data = await graphql(query, {"ids": chunk})
+        progress.advance(task, len(chunk))
+        return data["nodes"]
+
+    batches = await asyncio.gather(
+        *(
+            batch(ids[i : i + _GRAPHQL_BATCH])
+            for i in range(0, len(ids), _GRAPHQL_BATCH)
+        )
+    )
+    return [node for nodes in batches for node in nodes]
+
+
 def _billed_minutes(job: dict) -> int:
-    """Hosted jobs are billed per job, rounded up to the next whole minute."""
-    if (
-        job["conclusion"] == "skipped"
-        or "self-hosted" in job["labels"]
-        or not job["runner_id"]  # never started, e.g. refused over the budget
-        or not job["started_at"]
-        or not job["completed_at"]
-    ):
-        return 0
-    elapsed = datetime.fromisoformat(job["completed_at"]) - datetime.fromisoformat(
-        job["started_at"]
+    """Hosted jobs are billed per job, rounded up to the next whole minute.
+    GraphQL doesn't say which runner a job used, so self-hosted jobs, which
+    aren't billed, are counted too.
+    """
+    elapsed = datetime.fromisoformat(job["completedAt"]) - datetime.fromisoformat(
+        job["startedAt"]
     )
     return max(0, math.ceil(elapsed.total_seconds() / 60))
 
 
 async def _workflow_rows(
     owner: str,
-    repo: str,
+    repos: list[str],
     period: str,
-    sem: asyncio.Semaphore,
+    jobs: int,
     progress: Progress,
-    listing: TaskID,
-    reading: TaskID,
+    log: Callable[[str], None],
 ) -> list[UsageRow]:
-    base = f"/repos/{owner}/{repo}/actions/runs"
-    try:
-        async with sem:
-            # shortcut: GitHub caps a filtered run listing at 1000 results, so a
-            # repo with more runs this month is undercounted. Split the
-            # `created` range by week if that happens.
-            runs = await _list_all(base, "workflow_runs", {"created": period})
-    except GhError as exc:
-        if exc.status_code == 404:  # deleted since it was billed
-            progress.advance(listing)
-            return []
-        raise
+    sem = asyncio.Semaphore(jobs)
+    listing = progress.add_task("Listing workflow runs", total=len(repos))
 
-    runs = [run for run in runs if run["conclusion"] != "skipped"]
-    # the total grows as each repo's listing comes in
-    task = next(t for t in progress.tasks if t.id == reading)
-    progress.update(reading, total=(task.total or 0) + len(runs))
-    progress.advance(listing)
-
-    async def jobs_of(run: dict) -> list[dict]:
-        async with sem:
-            found = await _list_all(
-                f"{base}/{run['id']}/jobs", "jobs", {"filter": "all"}
-            )
-        progress.advance(reading)
+    async def listed(repo: str) -> list[tuple[str, str]]:
+        found = await _run_suites(owner, repo, period, sem)
+        progress.advance(listing)
         return found
 
-    minutes: Counter[str] = Counter()
-    for jobs in await asyncio.gather(*(jobs_of(run) for run in runs)):
-        for job in jobs:
-            minutes[job["workflow_name"]] += _billed_minutes(job)
+    runs = [
+        run
+        for repo_runs in await asyncio.gather(*(listed(repo) for repo in repos))
+        for run in repo_runs
+    ]
+    reading = progress.add_task("Reading run jobs", total=len(runs))
+    suites = await _query_nodes(
+        _SUITES_QUERY, [suite for _, suite in runs], progress, reading
+    )
+
+    # shortcut: only a run's first 100 jobs are read; page the suite's
+    # checkRuns if that warning ever shows up.
+    if any(s["checkRuns"]["pageInfo"]["hasNextPage"] for s in suites):
+        log("warning: a run has over 100 jobs; its workflow is undercounted")
+    found = [
+        (repo, suite["workflowRun"]["workflow"]["name"], job)
+        for (repo, _), suite in zip(runs, suites, strict=True)
+        for job in suite["checkRuns"]["nodes"]
+        if job["conclusion"] != "SKIPPED" and job["startedAt"] and job["completedAt"]
+    ]
+
+    # A job refused before it reached a runner (e.g. over the budget) has a
+    # duration but no steps, and isn't billed.
+    doubtful = [job["id"] for *_, job in found if job["conclusion"] != "SUCCESS"]
+    checking = progress.add_task("Checking unsuccessful jobs", total=len(doubtful))
+    never_ran = {
+        node["id"]
+        for node in await _query_nodes(_STEPS_QUERY, doubtful, progress, checking)
+        if not node["steps"]["totalCount"]
+    }
+
+    minutes: Counter[tuple[str, str]] = Counter()
+    for repo, workflow, job in found:
+        if job["id"] not in never_ran:
+            minutes[repo, workflow] += _billed_minutes(job)
     return [
-        UsageRow(repo, total, workflow=name) for name, total in minutes.items() if total
+        UsageRow(repo, total, workflow=workflow)
+        for (repo, workflow), total in minutes.items()
+        if total
     ]
 
 
@@ -156,8 +231,9 @@ async def fetch_actions_usage(
 ) -> ActionsUsage | None:
     """Usage for `until`'s month, or None if the token can't read
     billing (a classic PAT with the `user` scope is needed). The workflow
-    breakdown costs an API call per run; `top_workflows=0` skips it, and it is
-    dropped on its own if runs can't be read.
+    breakdown costs a REST call per repo and a GraphQL query per 100 runs;
+    `top_workflows=0` skips it, and it is dropped on its own if runs can't be
+    read.
     """
     log = log or (lambda message: print(message, file=sys.stderr))
     progress = progress or Progress(disable=True)
@@ -183,7 +259,6 @@ async def fetch_actions_usage(
 
     workflows = None
     if top_workflows:
-        sem = asyncio.Semaphore(jobs)
         last_day = calendar.monthrange(until.year, until.month)[1]
         period = f"{until:%Y-%m}-01..{until:%Y-%m}-{last_day}"
         names = [
@@ -191,18 +266,11 @@ async def fetch_actions_usage(
             for r in private
             if workflow_repos is None or r.repo in workflow_repos
         ]
-        listing = progress.add_task("Listing workflow runs", total=len(names))
-        reading = progress.add_task("Reading run jobs", total=0)
         try:
-            per_repo = await asyncio.gather(
-                *(
-                    _workflow_rows(owner, name, period, sem, progress, listing, reading)
-                    for name in names
-                )
+            rows_by_workflow = await _workflow_rows(
+                owner, names, period, jobs, progress, log
             )
-            workflows = _top(
-                [row for repo_rows in per_repo for row in repo_rows], top_workflows
-            )
+            workflows = _top(rows_by_workflow, top_workflows)
         except GhError as exc:
             log(f"warning: omitting the workflow breakdown: {exc}")
 

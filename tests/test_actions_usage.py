@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 
 import httpx
@@ -36,27 +37,53 @@ def _mock_account(mock: respx.Router, items, **visibility):
     )
 
 
-def _job(
-    workflow, start, end, conclusion="success", labels=("ubuntu-latest",), runner_id=7
-):
+def _job(start, end, conclusion="SUCCESS", steps=1):
     return {
-        "workflow_name": workflow,
-        "started_at": f"2026-07-20T{start}Z",
-        "completed_at": f"2026-07-20T{end}Z",
+        "startedAt": f"2026-07-20T{start}Z",
+        "completedAt": f"2026-07-20T{end}Z",
         "conclusion": conclusion,
-        "labels": list(labels),
-        "runner_id": runner_id,
+        "steps": steps,
     }
 
 
-def _mock_runs(mock: respx.Router, repo, *jobs_per_run):
-    base = f"{API_BASE}/repos/hugoh/{repo}/actions/runs"
-    for run_id, jobs in enumerate(jobs_per_run, start=1):
-        mock.get(url__startswith=f"{base}/{run_id}/jobs").respond(json={"jobs": jobs})
-    runs = [{"id": i, "conclusion": "success"} for i in range(1, len(jobs_per_run) + 1)]
-    mock.get(url__startswith=f"{base}?").respond(
-        json={"total_count": len(runs), "workflow_runs": runs}
+def _mock_runs(mock: respx.Router, repo, *runs, truncated=False):
+    """Each run is (workflow name, jobs): listed over REST, read over GraphQL."""
+    suites, jobs = {}, {}
+    for r, (workflow, run_jobs) in enumerate(runs):
+        nodes = []
+        for j, job in enumerate(run_jobs):
+            job_id = f"job-{r}-{j}"
+            jobs[job_id] = {"id": job_id, "steps": {"totalCount": job["steps"]}}
+            nodes.append(
+                {"id": job_id} | {k: v for k, v in job.items() if k != "steps"}
+            )
+        suites[f"suite-{r}"] = {
+            "workflowRun": {"workflow": {"name": workflow}},
+            "checkRuns": {"pageInfo": {"hasNextPage": truncated}, "nodes": nodes},
+        }
+
+    def answer(request):
+        body = json.loads(request.content)
+        known = suites if "CheckSuite" in body["query"] else jobs
+        found = [known[i] for i in body["variables"]["ids"]]
+        return httpx.Response(200, json={"data": {"nodes": found}})
+
+    mock.post(f"{API_BASE}/graphql").mock(side_effect=answer)
+    listing = [
+        {"check_suite_node_id": suite, "conclusion": "success"} for suite in suites
+    ]
+    mock.get(url__startswith=f"{API_BASE}/repos/hugoh/{repo}/actions/runs?").respond(
+        json={"total_count": len(listing), "workflow_runs": listing}
     )
+
+
+def _graphql_ids(mock: respx.Router, kind: str) -> list[list[str]]:
+    bodies = [
+        json.loads(c.request.content)
+        for c in mock.calls
+        if c.request.url.path == "/graphql"
+    ]
+    return [b["variables"]["ids"] for b in bodies if f"on {kind} " in b["query"]]
 
 
 async def _fetch(top_repos=5, top_workflows=0):
@@ -133,15 +160,17 @@ async def test_top_workflows_sums_per_job_rounded_minutes(httpx2_mock: respx.Rou
     _mock_runs(
         httpx2_mock,
         "priv",
-        [_job("CI", "10:00:00", "10:00:10"), _job("CI", "10:00:00", "10:01:01")],
-        [
-            _job("Deploy", "10:00:00", "10:05:00"),
-            _job("Deploy", "10:00:00", "10:09:00", conclusion="skipped"),
-            _job("Deploy", "10:00:00", "10:09:00", labels=["self-hosted"]),
-        ],
-        [_job("Lint", "10:00:00", "10:00:30")],
+        ("CI", [_job("10:00:00", "10:00:10"), _job("10:00:00", "10:01:01")]),
+        (
+            "Deploy",
+            [
+                _job("10:00:00", "10:05:00"),
+                _job("10:00:00", "10:09:00", conclusion="SKIPPED"),
+            ],
+        ),
+        ("Lint", [_job("10:00:00", "10:00:30")]),
         # refused before reaching a runner, so never billed
-        [_job("Deploy", "10:00:00", "10:00:02", conclusion="failure", runner_id=0)],
+        ("Deploy", [_job("10:00:00", "10:00:02", conclusion="FAILURE", steps=0)]),
     )
 
     usage = await _fetch(top_workflows=2)
@@ -251,7 +280,7 @@ async def test_workflow_runs_are_bounded_to_the_month_and_repos(
         priv=True,
         other=True,
     )
-    _mock_runs(httpx2_mock, "priv", [_job("CI", "10:00:00", "10:00:10")])
+    _mock_runs(httpx2_mock, "priv", ("CI", [_job("10:00:00", "10:00:10")]))
 
     usage = await fetch_actions_usage(
         "hugoh",
@@ -277,8 +306,8 @@ async def test_reports_progress_for_billing_repos_and_runs(
     _mock_runs(
         httpx2_mock,
         "priv",
-        [_job("CI", "10:00:00", "10:00:10")],
-        [_job("CI", "10:00:00", "10:00:10")],
+        ("CI", [_job("10:00:00", "10:00:10")]),
+        ("CI", [_job("10:00:00", "10:00:10")]),
     )
     progress = Progress(disable=True)
 
@@ -295,4 +324,37 @@ async def test_reports_progress_for_billing_repos_and_runs(
         ("Reading billing", 1, 1),
         ("Listing workflow runs", 1, 1),
         ("Reading run jobs", 2, 2),
+        ("Checking unsuccessful jobs", 0, 0),
     ]
+
+
+async def test_reads_runs_in_batches_and_checks_steps_only_for_failures(
+    httpx2_mock: respx.Router,
+):
+    _mock_account(httpx2_mock, [_item("priv", 10, 0.06)], priv=True)
+    ok = ("CI", [_job("10:00:00", "10:00:10")])
+    failed = ("CI", [_job("10:00:00", "10:00:10", conclusion="FAILURE")])
+    _mock_runs(httpx2_mock, "priv", *[ok] * 100, failed)
+
+    usage = await _fetch(top_workflows=5)
+
+    assert usage is not None
+    assert [w.minutes for w in usage.top_workflows or []] == [101]
+    assert sorted(len(ids) for ids in _graphql_ids(httpx2_mock, "CheckSuite")) == [
+        1,
+        100,
+    ]
+    assert _graphql_ids(httpx2_mock, "CheckRun") == [["job-100-0"]]
+
+
+async def test_warns_when_a_run_has_more_jobs_than_were_read(
+    httpx2_mock: respx.Router, capsys
+):
+    _mock_account(httpx2_mock, [_item("priv", 10, 0.06)], priv=True)
+    _mock_runs(
+        httpx2_mock, "priv", ("CI", [_job("10:00:00", "10:00:10")]), truncated=True
+    )
+
+    await _fetch(top_workflows=5)
+
+    assert "undercounted" in capsys.readouterr().err

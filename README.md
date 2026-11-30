@@ -19,7 +19,7 @@ Self-contained: installs its own pinned `uv` ([`astral-sh/setup-uv`](https://git
 |-------------------|----------|------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 |  actions-budget   |  false   |               `"12"`               |                                                                                                            Included monthly Actions budget in USD (12 on GitHub Free, 18 on Pro)                                                                                                            |
 |    actions-top    |  false   |               `"5"`                |                                                                                                                    How many repos to list by Actions minutes this month                                                                                                                     |
-| actions-workflows |  false   |               `"10"`               |                                                                                How many private-repo workflows to list by Actions minutes this month. Costs an API call per workflow run; 0 skips the list.                                                                                 |
+| actions-workflows |  false   |               `"10"`               |                                                                                                  How many private-repo workflows to list by Actions minutes this month. 0 skips the list.                                                                                                   |
 |    closed-days    |  false   |               `"7"`                |                                                                                                                    How many days back to look for closed PRs and issues                                                                                                                     |
 | digest-from-email |  false   |                                    |                                                                                                                  Envelope From address. Required when send-email is true.                                                                                                                   |
 |  digest-to-email  |  false   |                                    |                                                                                                                    Recipient address. Required when send-email is true.                                                                                                                     |
@@ -81,7 +81,8 @@ repos count against that budget, which GitHub sets in dollars; set
 It needs a classic PAT with the `user` scope for a user account (the billing
 API accepts no fine-grained PATs, and organizations aren't supported);
 otherwise the section is dropped with a warning. Workflow minutes are
-estimated from job timings and may differ slightly from the billed repo totals.
+estimated from job timings and may differ slightly from the billed repo totals;
+jobs on self-hosted runners are counted even though they aren't billed.
 
 ## Terminal reports
 
