@@ -7,21 +7,12 @@ h1 { font-size: 1.2em; }
 h2 { font-size: 1.05em; margin-top: 1.5em; }
 table { border-collapse: collapse; width: 100%; }
 td, th { text-align: left; padding: 4px 8px; border-bottom: 1px solid #ddd; font-size: 0.9em; }
-.empty { color: #666; font-style: italic; }
-.meta { color: #666; font-size: 0.85em; }
-.status-passing, .mergeable-clean { color: #1a7f37; font-weight: 600; }
-.status-failing, .mergeable-conflict { color: #cf222e; font-weight: 600; }
-.status-pending { color: #9a6700; font-weight: 600; }
-.status-no-checks { color: #666; }
-.release-stable { color: #1a7f37; font-weight: 600; }
-.release-prerelease { color: #9a6700; font-weight: 600; }
-.severity-critical, .severity-high { color: #cf222e; font-weight: 600; }
-.severity-moderate { color: #9a6700; font-weight: 600; }
-.severity-low { color: #666; }
-.star-gain { color: #1a7f37; font-weight: 600; }
-.star-flat { color: #666; }
-.pace-behind { color: #1a7f37; font-weight: 600; }
-.pace-ahead { color: #cf222e; font-weight: 600; }
+.status-passing, .mergeable-clean, .release-stable, .star-gain, .pace-behind { color: #1a7f37; font-weight: 600; }
+.status-failing, .mergeable-conflict, .severity-critical, .severity-high, .pace-ahead { color: #cf222e; font-weight: 600; }
+.status-pending, .release-prerelease, .severity-moderate { color: #9a6700; font-weight: 600; }
+.status-no-checks, .severity-low, .star-flat, .meta, .empty { color: #666; }
+.empty { font-style: italic; }
+.meta { font-size: 0.85em; }
 </style>
 </head>
 <body>
