@@ -145,10 +145,12 @@ def _print_table(title: str, rows: list[UsageRow], *, workflows: bool = False) -
 
 
 def _print_budget(usage: ActionsUsage, until: datetime) -> None:
+    summary, trend, behind = usage.pace(until)
+    color = "green" if behind else "red"
     Console().print(
         f"Actions usage, {until:%Y-%m}\n"
         f"Included budget: ${usage.budget_used:.2f} of ${usage.budget:.2f} "
-        f"({usage.budget_percent:.0f}%), {usage.private_minutes} private-repo minutes",
+        f"({summary} [{color}]{trend}[/]), {usage.private_minutes} private-repo minutes",
         highlight=False,
     )
 

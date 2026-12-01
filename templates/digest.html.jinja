@@ -20,6 +20,8 @@ td, th { text-align: left; padding: 4px 8px; border-bottom: 1px solid #ddd; font
 .severity-low { color: #666; }
 .star-gain { color: #1a7f37; font-weight: 600; }
 .star-flat { color: #666; }
+.pace-behind { color: #1a7f37; font-weight: 600; }
+.pace-ahead { color: #cf222e; font-weight: 600; }
 </style>
 </head>
 <body>
@@ -172,8 +174,9 @@ Releases: published in the last {{ (until - since_release).days }} days (since {
 {% endmacro %}
 {% macro actions_section(actions, until) %}
 <h2>Actions usage ({{ until.strftime("%Y-%m") }} to date)</h2>
+{% set summary, trend, behind = actions.pace(until) %}
 <p class="{{ "severity-critical" if actions.budget_percent >= 90 else "severity-moderate" if actions.budget_percent >= 75 else "meta" }}">
-Included budget: ${{ "%.2f"|format(actions.budget_used) }} of ${{ "%.2f"|format(actions.budget) }} used ({{ "%.0f"|format(actions.budget_percent) }}%), {{ actions.private_minutes }} private-repo minutes
+Included budget: ${{ "%.2f"|format(actions.budget_used) }} of ${{ "%.2f"|format(actions.budget) }} used ({{ summary }} <span class="pace-{{ "behind" if behind else "ahead" }}">{{ trend }}</span>), {{ actions.private_minutes }} private-repo minutes
 </p>
 {{ usage_table("Top repos", actions.top_repos, false) }}
 {{ usage_table("Top private repos", actions.top_private, false) }}

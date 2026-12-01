@@ -143,6 +143,21 @@ async def test_budget_counts_only_private_spend(httpx2_mock: respx.Router):
     assert usage.budget_percent == pytest.approx(75.0)
 
 
+@pytest.mark.parametrize(
+    ("used", "until", "pace"),
+    [
+        (0.08, datetime(2026, 12, 1, tzinfo=UTC), ("1% · 30d", "⇣2%", True)),
+        (9.0, datetime(2026, 4, 15, tzinfo=UTC), ("75% · 15d", "⇡25%", False)),
+        (6.0, datetime(2026, 4, 15, tzinfo=UTC), ("50% · 15d", "on pace", False)),
+        (6.0, datetime(2026, 2, 28, 23, 59, tzinfo=UTC), ("50% · 0d", "⇣50%", True)),
+    ],
+)
+def test_pace_compares_spend_to_days_of_the_month(used, until, pace):
+    usage = ActionsUsage([], [], None, 0, used, 12.0)
+
+    assert usage.pace(until) == pace
+
+
 async def test_queries_the_month_of_until(httpx2_mock: respx.Router):
     _mock_account(httpx2_mock, [])
 
@@ -254,7 +269,9 @@ def test_render_html_shows_actions_usage():
 
     assert "Actions usage" in html
     assert "$6.00 of $12.00" in html
-    assert "50%" in html
+    assert "50% · " in html
+    # 50% spent with 77% of July gone
+    assert '<span class="pace-behind">⇣27%</span>' in html
     assert "pub" in html
     assert "&lt;Deploy&gt;" in html
 
