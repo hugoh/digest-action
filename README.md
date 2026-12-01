@@ -78,6 +78,10 @@ private-repo workflows, and spend against the included budget. Only private
 repos count against that budget, which GitHub sets in dollars; set
 `actions-budget` to match your plan.
 
+The budget line, e.g. `1% · 30d ⇣2%`, reads: budget used, days left in the
+month, and how many points spend is ahead of (⇡) or behind (⇣) the share of the
+month's days gone by, counting today. It is green when behind, red otherwise.
+
 It needs a classic PAT with the `user` scope for a user account (the billing
 API accepts no fine-grained PATs, and organizations aren't supported);
 otherwise the section is dropped with a warning. Workflow minutes are

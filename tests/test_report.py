@@ -76,6 +76,24 @@ def test_summary_shows_every_report(calls):
     assert calls[0]["top_workflows"] == 10
 
 
+def test_budget_reports_the_pace(calls):
+    result = _run("budget")
+
+    # 15 of January's 31 days gone is 48%, with 50% of the budget spent
+    assert "(50% · 16d ⇡2%)" in result.output
+
+
+@pytest.mark.parametrize(("day", "trend", "color"), [(15, "⇡2%", 31), (20, "⇣15%", 32)])
+def test_budget_colors_the_pace(calls, monkeypatch, day, trend, color):
+    monkeypatch.setattr(report, "_now", lambda: NOW.replace(day=day))
+    monkeypatch.setenv("FORCE_COLOR", "1")
+    monkeypatch.delenv("NO_COLOR", raising=False)
+
+    result = CliRunner().invoke(report.app, ["actions", "budget"], color=True)
+
+    assert f"\x1b[{color}m{trend}\x1b[0m" in result.output
+
+
 def test_budget_skips_the_slow_workflow_fetch(calls):
     result = _run("budget", "--budget", "18")
 

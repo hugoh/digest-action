@@ -46,6 +46,17 @@ class ActionsUsage:
     def budget_percent(self) -> float:
         return 100 * self.budget_used / self.budget if self.budget else 0.0
 
+    def pace(self, until: datetime) -> tuple[str, str, bool]:
+        """E.g. ("1% · 30d", "⇣2%", True): budget used and days left in the
+        month; how far spend is above (⇡) or below (⇣) the share of days gone
+        by; and whether it is below, leaving room to spend more.
+        """
+        days = calendar.monthrange(until.year, until.month)[1]
+        used = round(self.budget_percent)
+        delta = used - round(100 * until.day / days)
+        trend = f"{'⇡' if delta > 0 else '⇣'}{abs(delta)}%" if delta else "on pace"
+        return f"{used}% · {days - until.day}d", trend, delta < 0
+
 
 def _top(rows: list[UsageRow], n: int) -> list[UsageRow]:
     return sorted(rows, key=lambda r: r.minutes, reverse=True)[:n]
