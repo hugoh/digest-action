@@ -162,3 +162,26 @@ def test_shows_progress_while_fetching(calls):
     progress = calls[0]["progress"]
     assert any(isinstance(c, SpinnerColumn) for c in progress.columns)
     assert progress.live.transient
+
+
+def test_shows_progress_during_the_account_lookup(calls, monkeypatch):
+    bars = []
+    shown = []
+    make_progress = report._progress
+
+    def spy():
+        bars.append(make_progress())
+        return bars[-1]
+
+    async def fake_api_json(method, path):
+        shown.extend(task.description for bar in bars for task in bar.tasks)
+        return {"login": "me"}
+
+    monkeypatch.setattr(report, "_progress", spy)
+    monkeypatch.setattr(report, "api_json", fake_api_json)
+    monkeypatch.delenv("GH_OWNER")
+
+    result = _run("budget")
+
+    assert result.exit_code == 0, result.output
+    assert shown == ["Finding your account"]

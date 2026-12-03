@@ -100,10 +100,14 @@ def _fetch(
     result: list[ActionsUsage | None] = []
 
     async def entrypoint(_: None) -> int:
-        login = owner or (await api_json("GET", "/user"))["login"]
         if top_workflows and not _console.is_terminal:
             _log("Reading workflow runs; this can take a minute or two...")
         with _progress() as progress:
+            login = owner
+            if not login:
+                lookup = progress.add_task("Finding your account", total=1)
+                login = (await api_json("GET", "/user"))["login"]
+                progress.advance(lookup)
             result.append(
                 await fetch_actions_usage(
                     login,
