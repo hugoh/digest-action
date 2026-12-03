@@ -12,12 +12,14 @@ from typing import Annotated
 import typer
 from asyncgh import api_json
 from repokit import run_cli
-from rich.console import Console
+from rich.console import Console, RenderableType
 from rich.progress import (
     BarColumn,
     MofNCompleteColumn,
     Progress,
+    ProgressColumn,
     SpinnerColumn,
+    Task,
     TextColumn,
     TimeElapsedColumn,
 )
@@ -48,6 +50,17 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+class _MultiStepColumn(ProgressColumn):
+    """Another column, left blank for tasks with no steps to count."""
+
+    def __init__(self, column: ProgressColumn) -> None:
+        super().__init__()
+        self.column = column
+
+    def render(self, task: Task) -> RenderableType:
+        return self.column.render(task) if task.total != 1 else ""
+
+
 def _progress() -> Progress:
     """Spinner and bars on stderr, cleared once done so only the report stays.
     Nothing is drawn when stderr isn't a terminal.
@@ -55,8 +68,8 @@ def _progress() -> Progress:
     return Progress(
         SpinnerColumn(),
         TextColumn("{task.description}"),
-        BarColumn(),
-        MofNCompleteColumn(),
+        _MultiStepColumn(BarColumn()),
+        _MultiStepColumn(MofNCompleteColumn()),
         TimeElapsedColumn(),
         console=_console,
         transient=True,

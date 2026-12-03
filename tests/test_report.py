@@ -1,7 +1,9 @@
 from datetime import UTC, datetime
 
 import pytest
+from rich.console import Console
 from rich.progress import SpinnerColumn
+from rich.text import Text
 from typer.testing import CliRunner
 
 import report
@@ -185,3 +187,19 @@ def test_shows_progress_during_the_account_lookup(calls, monkeypatch):
 
     assert result.exit_code == 0, result.output
     assert shown == ["Finding your account"]
+
+
+@pytest.mark.parametrize(("total", "has_bar"), [(1, False), (12, True)])
+def test_single_step_tasks_show_only_a_spinner(total, has_bar):
+    progress = report._progress()
+    progress.add_task("Working", total=total)
+    # an unfilled bar is only drawn in color
+    console = Console(width=120, force_terminal=True, color_system="standard")
+
+    with console.capture() as capture:
+        console.print(progress.get_renderable())
+    shown = Text.from_ansi(capture.get()).plain
+
+    assert "Working" in shown
+    assert ("━" in shown) is has_bar
+    assert (f"0/{total}" in shown) is has_bar
