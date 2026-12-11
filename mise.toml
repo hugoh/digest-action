@@ -1,6 +1,6 @@
 [tools]
 hk = "2.15.0"
-uv = "0.13.12"
+uv = "0.13.13"
 jactionlint = "2.7.0"
 pinact = "5.0.2"
 ghalint = "1.6.0"
