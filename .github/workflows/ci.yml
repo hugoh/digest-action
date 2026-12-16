@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   hk:
-    uses: hugoh/gh-workflows/.github/workflows/hk.yml@ae6e1b2ce64760b5418b71668bb9b0a74a3c4c70 # v1.40.22
+    uses: hugoh/gh-workflows/.github/workflows/hk.yml@b6de28b251bf293079c8ca2da5937070fd4e5dd7 # v1.44.0
     permissions:
       contents: read
       packages: read
@@ -37,7 +37,7 @@ jobs:
   release:
     needs: ci-gate
     if: github.event_name == 'push'
-    uses: hugoh/gh-workflows/.github/workflows/release.yml@ae6e1b2ce64760b5418b71668bb9b0a74a3c4c70 # v1.40.22
+    uses: hugoh/gh-workflows/.github/workflows/release.yml@b6de28b251bf293079c8ca2da5937070fd4e5dd7 # v1.44.0
     permissions:
       contents: write
     with:
