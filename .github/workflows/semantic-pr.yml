@@ -13,6 +13,6 @@ concurrency:
 
 jobs:
   semantic-pr:
-    uses: hugoh/gh-workflows/.github/workflows/semantic-pr.yml@ae6e1b2ce64760b5418b71668bb9b0a74a3c4c70 # v1.40.22
+    uses: hugoh/gh-workflows/.github/workflows/semantic-pr.yml@b6de28b251bf293079c8ca2da5937070fd4e5dd7 # v1.44.0
     permissions:
       pull-requests: read
