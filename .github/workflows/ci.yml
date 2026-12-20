@@ -40,5 +40,7 @@ jobs:
     uses: hugoh/gh-workflows/.github/workflows/release.yml@b6de28b251bf293079c8ca2da5937070fd4e5dd7 # v1.44.0
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     with:
       major-tag: true
