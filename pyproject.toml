@@ -39,3 +39,9 @@ addopts = ["-p", "pytest_httpx2", "--cov", "--cov-report=term-missing"]
 pythonpath = ["."]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+
+[tool.uv]
+# Skip versions published in the last 7 days, indirect dependencies included.
+exclude-newer = "7 days"
+# My own packages update without the wait.
+exclude-newer-package = { asyncgh = false, hugoh-repokit = false }
