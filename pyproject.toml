@@ -1,9 +1,9 @@
 [project]
 name = "digest-action"
 version = "0.1.0"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
-  "asyncgh>=0.5.3",
+  "asyncgh>=2.2.0",
   "hugoh-repokit>=0.1.0",
   "jinja2>=3.1.6",
   "rich>=13",

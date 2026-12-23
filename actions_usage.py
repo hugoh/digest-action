@@ -20,7 +20,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
-from asyncgh import GhError, GhRateLimitError, api_json, fetch_repos, graphql
+from asyncgh import (
+    GhError,
+    GhRateLimitError,
+    api_json,
+    fetch_repos,
+    graphql,
+    paginated,
+)
 from repokit import DEFAULT_JOBS
 from rich.progress import Progress, TaskID
 
@@ -76,22 +83,6 @@ def _repo_rows(items: list[dict]) -> list[UsageRow]:
     return [UsageRow(repo, round(m), cost[repo]) for repo, m in minutes.items()]
 
 
-async def _list_all(path: str, key: str, params: dict) -> list[dict]:
-    """Pages through the Actions endpoints, which wrap their array in an object
-    and so can't go through asyncgh's paginated().
-    """
-    items: list[dict] = []
-    page = 1
-    while True:
-        body = await api_json(
-            "GET", path, params={**params, "per_page": "100", "page": str(page)}
-        )
-        items.extend(body[key])
-        if not body[key] or len(items) >= body.get("total_count", 0):
-            return items
-        page += 1
-
-
 _SUITES_QUERY = """query($ids: [ID!]!) {
   nodes(ids: $ids) { ... on CheckSuite {
     workflowRun { workflow { name } }
@@ -121,10 +112,11 @@ async def _run_suites(
             # shortcut: GitHub caps a filtered run listing at 1000 results, so a
             # repo with more runs this month is undercounted. Split the
             # `created` range by week if that happens.
-            runs = await _list_all(
+            runs = await paginated(
+                "GET",
                 f"/repos/{owner}/{repo}/actions/runs",
-                "workflow_runs",
-                {"created": period},
+                params={"created": period, "per_page": "100"},
+                key="workflow_runs",
             )
     except GhError as exc:
         if exc.status_code == 404:  # deleted since it was billed
@@ -187,14 +179,16 @@ async def _workflow_rows(
         progress.advance(listing)
         return found
 
-    runs = [
-        run
+    # Keyed by suite: a repo renamed mid-month can be billed under both names,
+    # which list the same runs.
+    repo_by_suite = {
+        suite: repo
         for repo_runs in await asyncio.gather(*(listed(repo) for repo in repos))
-        for run in repo_runs
-    ]
-    reading = progress.add_task("Reading run jobs", total=len(runs))
+        for repo, suite in repo_runs
+    }
+    reading = progress.add_task("Reading run jobs", total=len(repo_by_suite))
     suites = await _query_nodes(
-        _SUITES_QUERY, [suite for _, suite in runs], _SUITES_PACE, progress, reading
+        _SUITES_QUERY, list(repo_by_suite), _SUITES_PACE, progress, reading
     )
 
     # shortcut: only a run's first 100 jobs are read; page the suite's
@@ -203,7 +197,7 @@ async def _workflow_rows(
         log("warning: a run has over 100 jobs; its workflow is undercounted")
     found = [
         (repo, suite["workflowRun"]["workflow"]["name"], job)
-        for (repo, _), suite in zip(runs, suites, strict=True)
+        for repo, suite in zip(repo_by_suite.values(), suites, strict=True)
         for job in suite["checkRuns"]["nodes"]
         if job["conclusion"] != "SKIPPED" and job["startedAt"] and job["completedAt"]
     ]
