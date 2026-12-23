@@ -1,5 +1,6 @@
 import asyncio
 import json
+import math
 from datetime import UTC, datetime
 
 import httpx
@@ -47,8 +48,10 @@ def _job(start, end, conclusion="SUCCESS", steps=1):
     }
 
 
-def _mock_runs(mock: respx.Router, repo, *runs, truncated=False):
-    """Each run is (workflow name, jobs): listed over REST, read over GraphQL."""
+def _mock_runs(mock: respx.Router, repo, *runs, truncated=False, renamed_from=None):
+    """Each run is (workflow name, jobs): listed over REST, read over GraphQL.
+    The listing under `renamed_from` redirects, as GitHub does after a rename.
+    """
     suites, jobs = {}, {}
     for r, (workflow, run_jobs) in enumerate(runs):
         nodes = []
@@ -73,9 +76,42 @@ def _mock_runs(mock: respx.Router, repo, *runs, truncated=False):
     listing = [
         {"check_suite_node_id": suite, "conclusion": "success"} for suite in suites
     ]
-    mock.get(url__startswith=f"{API_BASE}/repos/hugoh/{repo}/actions/runs?").respond(
-        json={"total_count": len(listing), "workflow_runs": listing}
-    )
+
+    def list_page(request):
+        url = request.url
+        size, page = int(url.params["per_page"]), int(url.params.get("page", 1))
+        last = max(1, math.ceil(len(listing) / size))
+        links = {"next": page + 1, "last": last} if page < last else {}
+        return httpx.Response(
+            200,
+            headers={
+                "link": ", ".join(
+                    f'<{url.copy_set_param("page", n)}>; rel="{rel}"'
+                    for rel, n in links.items()
+                )
+            },
+            json={
+                "total_count": len(listing),
+                "workflow_runs": listing[(page - 1) * size : page * size],
+            },
+        )
+
+    mock.get(
+        url__regex=rf"^{API_BASE}/(repos/hugoh/{repo}|repositories/1)/actions/runs\?"
+    ).mock(side_effect=list_page)
+    if renamed_from:
+        mock.get(
+            url__startswith=f"{API_BASE}/repos/hugoh/{renamed_from}/actions/runs?"
+        ).mock(
+            side_effect=lambda request: httpx.Response(
+                301,
+                headers={
+                    "location": f"{API_BASE}/repositories/1/actions/runs"
+                    f"?{request.url.query.decode()}"
+                },
+                json={"message": "Moved Permanently"},
+            )
+        )
     return answer
 
 
@@ -364,6 +400,76 @@ async def test_reads_runs_in_batches_and_checks_steps_only_for_failures(
         100,
     ]
     assert _graphql_ids(httpx2_mock, "CheckRun") == [["job-100-0"]]
+
+
+async def test_reads_every_page_of_the_run_listing(httpx2_mock: respx.Router):
+    _mock_account(httpx2_mock, [_item("priv", 10, 0.06)], priv=True)
+    _mock_runs(httpx2_mock, "priv", *[("CI", [_job("10:00:00", "10:00:10")])] * 250)
+
+    usage = await _fetch(top_workflows=5)
+
+    assert usage is not None
+    assert [w.minutes for w in usage.top_workflows or []] == [250]
+    pages = [
+        c.request.url.params
+        for c in httpx2_mock.calls
+        if c.request.url.path.endswith("/runs")
+    ]
+    assert sorted(p.get("page", "1") for p in pages) == ["1", "2", "3"]
+    assert {(p["per_page"], p["created"]) for p in pages} == {
+        ("100", "2026-07-01..2026-07-31")
+    }
+
+
+async def test_reads_runs_of_a_repo_renamed_since_it_was_billed(
+    httpx2_mock: respx.Router,
+):
+    _mock_account(httpx2_mock, [_item("old", 10, 0.06)], new=True)
+    _mock_runs(
+        httpx2_mock,
+        "new",
+        *[("CI", [_job("10:00:00", "10:00:10")])] * 101,
+        renamed_from="old",
+    )
+
+    usage = await _fetch(top_workflows=5)
+
+    assert usage is not None
+    assert usage.top_workflows == [UsageRow("old", 101, workflow="CI")]
+
+
+async def test_counts_runs_once_when_billed_under_both_old_and_new_name(
+    httpx2_mock: respx.Router,
+):
+    _mock_account(
+        httpx2_mock, [_item("old", 10, 0.06), _item("new", 10, 0.06)], new=True
+    )
+    _mock_runs(
+        httpx2_mock,
+        "new",
+        ("CI", [_job("10:00:00", "10:00:10")]),
+        renamed_from="old",
+    )
+
+    usage = await _fetch(top_workflows=5)
+
+    assert usage is not None
+    assert sum(w.minutes for w in usage.top_workflows or []) == 1
+
+
+async def test_ignores_a_repo_deleted_since_it_was_billed(httpx2_mock: respx.Router):
+    _mock_account(
+        httpx2_mock, [_item("gone", 10, 0.06), _item("priv", 10, 0.06)], priv=True
+    )
+    _mock_runs(httpx2_mock, "priv", ("CI", [_job("10:00:00", "10:00:10")]))
+    httpx2_mock.get(
+        url__startswith=f"{API_BASE}/repos/hugoh/gone/actions/runs?"
+    ).respond(404, json={"message": "Not Found"})
+
+    usage = await _fetch(top_workflows=5)
+
+    assert usage is not None
+    assert usage.top_workflows == [UsageRow("priv", 1, workflow="CI")]
 
 
 async def test_warns_when_a_run_has_more_jobs_than_were_read(
