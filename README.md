@@ -44,8 +44,8 @@ Self-contained: installs its own pinned `uv` ([`astral-sh/setup-uv`](https://git
 The `smtp-*` and `digest-*-email` inputs are required when `send-email` is
 `true` (the default).
 
-SMTP settings are passed as **inputs**, not job-level `env:` — `ghalint`'s
-`job_secrets` policy flags job-level env holding secrets as over-broad
+SMTP settings are passed as **inputs**, not job-level `env:` — `arbitre`'s
+`workflow-secret-scope` rule flags job-level env holding secrets as over-broad
 exposure to every step in the job, since composite-action steps don't see
 env set on the calling step, only on the job.
 
